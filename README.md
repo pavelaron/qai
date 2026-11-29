@@ -2,6 +2,8 @@
 
 A small demo that asks a local Ollama model to generate a knowledge base for a question, ranks those passages with sentence embeddings and a quantum SWAP test, then asks the same model to answer using only the top matches.
 
+[<img src="./static/images/screenshot_main.png" alt="qai chat window" width="700"/>](./static/images/screenshot_main.png)
+
 ## Requirements
 
 - Python 3.11 or newer (the project was set up with Python 3.12)
@@ -52,6 +54,18 @@ python main.py --docs 6 "How do quantum gates create superposition?"
 
 The script prints the generated knowledge base, a ranked list of passages (quantum similarity scores), and the local LLM answer.
 
+## Chat UI
+
+A small local web UI for chatting with the same Ollama model the CLI uses.
+
+With Ollama running:
+
+```bash
+.venv/bin/python chat_server.py
+```
+
+Then open http://127.0.0.1:8765. Replies stream from the model as tokens arrive, and the conversation is kept in this browser (including local storage). Press Ctrl+C in the terminal to stop the server.
+
 ## Configuration
 
 These values are set in `main.py`, except for the question and `--docs`:
@@ -71,12 +85,10 @@ There is no config file or environment-variable layer.
 • SWAP test circuit: A circuit uses an ancillary qubit, a Hadamard gate, and a controlled-SWAP (Fredkin) gate to compare the query state against a document state.
 • Similarity measurement: Measuring the ancillary qubit gives a probability \(P(0) = \frac{1}{2} + \frac{1}{2}\vert{}\langle \psi_{\text{query}} \vert{} \psi_{\text{doc}} \rangle\vert{}^2\). Higher probability of measuring 0 means the two texts are more similar.
 
-
 ## Connecting It to an LLM
 
 • Retrieve: The script asks Ollama for short factual passages about the question, then runs the quantum similarity loop and picks the top-scoring document strings.
 • Generate: Pass those winning text strings into a standard LLM prompt (via Ollama) as context so the model can answer your question.
-
 
 ## How the End-to-End Flow Works
 
@@ -85,13 +97,11 @@ There is no config file or environment-variable layer.
 • Context injection: Python formats the highest-scoring text chunks (the top four, or fewer if the knowledge base is smaller) into a strict system prompt so the local model relies on your retrieved facts rather than guessing.
 • Local inference: The requests.post call sends that prompt to Ollama's local REST endpoint on port 11434, and your local GPU or CPU generates the final answer offline.
 
-
 ## Key Pipeline Details
 
 • PCA compression: Since all-MiniLM-L6-v2 outputs 384 numbers, PCA keeps up to 4 semantic axes (and never more components than there are passages) so the circuit needs at most 9 total qubits (1 ancilla + 4 query + 4 document). If only one passage is available, PCA is skipped and the embedding is truncated instead.
 • Multi-qubit SWAP test: Applying cswap across each pair of query and document qubits computes the combined inner product across all 4 dimensions at once.
 • Scaling note: You can increase n_qubits to 6 or 8 for better semantic accuracy while still running fast on AerSimulator.
-
 
 ## Troubleshooting
 
