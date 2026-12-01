@@ -358,6 +358,43 @@
       border: 1px solid rgba(255, 139, 139, 0.2);
     }
 
+    .bubble-col {
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+      min-width: 0;
+      max-width: 100%;
+    }
+
+    .status-line, .ranking-meta, .rank-warning {
+      font-size: 12px;
+      color: var(--muted);
+      line-height: 1.45;
+      padding: 0 4px;
+    }
+
+    .rank-warning { color: var(--danger); }
+
+    .ranking-meta details { margin-top: 2px; }
+
+    .ranking-meta summary {
+      cursor: pointer;
+      color: var(--accent);
+    }
+
+    .ranking-meta ol {
+      margin: 6px 0 0;
+      padding-left: 18px;
+    }
+
+    .ranking-meta li { margin: 0 0 4px; }
+
+    .ranking-meta .score {
+      font-variant-numeric: tabular-nums;
+      color: var(--accent);
+      margin-right: 0.35em;
+    }
+
     @keyframes rise {
       from { opacity: 0; transform: translateY(8px); }
       to { opacity: 1; transform: none; }
@@ -388,7 +425,7 @@
         </div>
         <div class="titles">
           <h1>qai</h1>
-          <p>Chat with the local LLM</p>
+          <p id="tagline">Chat with the local LLM</p>
         </div>
       </div>
       <div class="header-actions">
@@ -504,11 +541,13 @@
       input.style.height = Math.min(input.scrollHeight, 180) + "px";
     }
 
-    function setBusy(next) {
+    function setBusy(next, status) {
       busy = next;
       sendBtn.disabled = next || !input.value.trim();
       stopBtn.hidden = !next;
-      statusHint.textContent = next ? "Generating…" : "";
+      if (!next) statusHint.textContent = "";
+      else if (status) statusHint.textContent = status;
+      else if (!statusHint.textContent) statusHint.textContent = "Generating…";
     }
 
     function render(opts = {}) {
@@ -529,6 +568,8 @@
         const avatar = document.createElement("div");
         avatar.className = "avatar";
         avatar.textContent = msg.role === "user" ? "You" : "q";
+        const col = document.createElement("div");
+        col.className = "bubble-col";
         const bubble = document.createElement("div");
         bubble.className = "bubble";
         if (msg.pending && !msg.content) {
@@ -536,13 +577,65 @@
         } else {
           bubble.innerHTML = formatContent(msg.content || "");
         }
+        col.appendChild(bubble);
+        if (msg.pending && msg.status) {
+          const status = document.createElement("div");
+          status.className = "status-line";
+          status.textContent = msg.status;
+          col.appendChild(status);
+        }
+        if (msg.warning) {
+          const warn = document.createElement("div");
+          warn.className = "rank-warning";
+          warn.textContent = msg.warning;
+          col.appendChild(warn);
+        }
+        if (msg.ranking) {
+          col.appendChild(renderRanking(msg.ranking));
+        }
         row.appendChild(avatar);
-        row.appendChild(bubble);
+        row.appendChild(col);
         thread.appendChild(row);
       }
       if (stickToBottom) {
         thread.lastElementChild?.scrollIntoView({ block: "end", behavior: opts.smooth ? "smooth" : "auto" });
       }
+    }
+
+
+    function renderRanking(ranking) {
+      const box = document.createElement("div");
+      box.className = "ranking-meta";
+      const parts = [];
+      if (ranking.backend) parts.push("SWAP test on " + ranking.backend);
+      if (ranking.circuits != null) parts.push(ranking.circuits + " circuits");
+      if (ranking.shots != null) parts.push(ranking.shots + " shots");
+      if (ranking.job_id) parts.push("job " + ranking.job_id);
+      if (ranking.reused) parts.push("reused, no new job");
+      const line = document.createElement("div");
+      line.textContent = parts.join(" · ");
+      box.appendChild(line);
+      const passages = Array.isArray(ranking.passages) ? ranking.passages : [];
+      if (passages.length) {
+        const details = document.createElement("details");
+        const summary = document.createElement("summary");
+        summary.textContent = "Top passages";
+        details.appendChild(summary);
+        const list = document.createElement("ol");
+        for (const item of passages) {
+          const li = document.createElement("li");
+          const score = document.createElement("span");
+          score.className = "score";
+          const value = typeof item.score === "number" ? item.score : null;
+          score.textContent = value == null ? "" : `[${value.toFixed(3)}]`;
+          li.appendChild(score);
+          li.appendChild(document.createTextNode(item.text || ""));
+          list.appendChild(li);
+        }
+        details.appendChild(list);
+        box.appendChild(details);
+      }
+      return box;
     }
 
     async function loadMeta() {
@@ -551,7 +644,14 @@
         if (!res.ok) throw new Error("Could not load model info.");
         const data = await res.json();
         modelLabel = data.model || modelLabel;
-        modelName.textContent = modelLabel;
+        const backend = data.backend || "";
+        modelName.textContent = backend ? `${modelLabel} · ${backend}` : modelLabel;
+        const tagline = document.getElementById("tagline");
+        if (tagline && backend) {
+          tagline.textContent = data.use_ibm
+            ? `Local LLM with SWAP-test ranking on ${backend}`
+            : "Local LLM with SWAP-test ranking on Aer";
+        }
         if (!messages.length) render();
       } catch (err) {
         modelName.textContent = modelLabel;
@@ -567,7 +667,7 @@
       messages.push(assistant);
       saveMessages();
       render({ smooth: true });
-      setBusy(true);
+      setBusy(true, "Preparing SWAP-test ranking…");
       abortController = new AbortController();
 
       try {
@@ -615,9 +715,23 @@
               continue;
             }
             if (event.error) throw new Error(event.error);
+            if (event.status) {
+              assistant.status = event.status;
+              statusHint.textContent = event.status;
+              render();
+            }
+            if (event.warning) {
+              assistant.warning = event.warning;
+              render();
+            }
+            if (event.ranking) {
+              assistant.ranking = event.ranking;
+              render();
+            }
             if (event.content) {
               assistant.content += event.content;
               sawToken = true;
+              delete assistant.status;
               render();
             }
             if (event.done && !sawToken && !assistant.content) {

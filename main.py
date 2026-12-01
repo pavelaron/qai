@@ -1,7 +1,10 @@
 import argparse
 import json
+import os
 import re
 import sys
+import time
+import warnings
 
 import requests
 
@@ -12,6 +15,10 @@ EMBEDDING_MODEL = "all-MiniLM-L6-v2"
 DEFAULT_DOCS = 8
 MAX_QUBITS = 4
 TOP_K = 4
+DEFAULT_SIM_SHOTS = 2048
+DEFAULT_IBM_SHOTS = 512
+MIN_IBM_QUBITS = 9
+ANCILLA_CREG = "meas"
 
 # Fixed off-topic facts so the ranking has clear contrast with the generated set.
 CONTRAST_PASSAGES = [
@@ -19,6 +26,15 @@ CONTRAST_PASSAGES = [
     "Photosynthesis allows green plants to convert sunlight into chemical energy.",
 ]
 
+_quantum_use_ibm = False
+_quantum_shots = DEFAULT_SIM_SHOTS
+_ibm_backend = None
+_last_ibm_job_id = None
+_embedder = None
+
+
+class PipelineError(Exception):
+    """Raised when the retrieval pipeline fails and the caller can recover."""
 
 
 def load_pipeline_deps():
@@ -28,6 +44,38 @@ def load_pipeline_deps():
     from qiskit_aer import AerSimulator
     from sentence_transformers import SentenceTransformer
     from sklearn.decomposition import PCA
+
+
+def add_quantum_backend_args(parser):
+    parser.add_argument(
+        "--ibm",
+        action="store_true",
+        help=(
+            "Run the SWAP test on real IBM Quantum hardware (Open Plan) "
+            "instead of the local Aer simulator"
+        ),
+    )
+    parser.add_argument(
+        "--ibm-backend",
+        metavar="NAME",
+        default=None,
+        help=(
+            "IBM backend name to use with --ibm. "
+            "Default: the least-busy operational QPU with at least "
+            f"{MIN_IBM_QUBITS} qubits"
+        ),
+    )
+    parser.add_argument(
+        "--shots",
+        type=int,
+        default=None,
+        metavar="N",
+        help=(
+            "Number of measurement shots per circuit "
+            f"(default: {DEFAULT_SIM_SHOTS} on the simulator, "
+            f"{DEFAULT_IBM_SHOTS} on IBM)"
+        ),
+    )
 
 
 def parse_args(argv=None):
@@ -53,7 +101,159 @@ def parse_args(argv=None):
         metavar="N",
         help=f"Number of on-topic passages to generate (default: {DEFAULT_DOCS})",
     )
+    add_quantum_backend_args(parser)
     return parser.parse_args(argv)
+
+
+def _ibm_credentials_message():
+    return (
+        "No IBM Quantum credentials found. Get a free API key from the IBM "
+        "Quantum Open Plan at https://quantum.cloud.ibm.com/ and set the "
+        "QISKIT_IBM_TOKEN environment variable. You can also set "
+        "QISKIT_IBM_INSTANCE to your instance CRN, or use a previously saved "
+        "IBM account.\n\n"
+        '  export QISKIT_IBM_TOKEN="your-api-key"\n'
+        '  export QISKIT_IBM_INSTANCE="your-crn"   # optional\n\n'
+        "Then rerun with --ibm. Credentials are read only from the environment "
+        "or a saved account; this program does not write token files."
+    )
+
+
+def _safe_exc_text(exc):
+    text = str(exc)
+    token = os.environ.get("QISKIT_IBM_TOKEN")
+    if token:
+        text = text.replace(token, "***")
+    return text
+
+
+def _is_missing_account_error(exc):
+    if type(exc).__name__ == "AccountNotFoundError":
+        return True
+    message = str(exc).lower()
+    return "unable to find account" in message or "no saved account" in message
+
+
+def _fail(message, *, fatal=True, exc=None):
+    if fatal:
+        print(message, file=sys.stderr)
+        sys.exit(1)
+    if exc is not None:
+        raise PipelineError(message) from exc
+    raise PipelineError(message)
+
+
+def connect_ibm_service():
+    from qiskit_ibm_runtime import QiskitRuntimeService
+
+    token = os.environ.get("QISKIT_IBM_TOKEN")
+    instance = os.environ.get("QISKIT_IBM_INSTANCE")
+    channel = os.environ.get("QISKIT_IBM_CHANNEL") or "ibm_quantum_platform"
+
+    if token:
+        kwargs = {"channel": channel, "token": token}
+        if instance:
+            kwargs["instance"] = instance
+        try:
+            return QiskitRuntimeService(**kwargs)
+        except Exception as exc:
+            print(
+                "Could not connect to IBM Quantum: " + _safe_exc_text(exc),
+                file=sys.stderr,
+            )
+            sys.exit(1)
+
+    try:
+        return QiskitRuntimeService()
+    except Exception as exc:
+        if _is_missing_account_error(exc):
+            print(_ibm_credentials_message(), file=sys.stderr)
+        else:
+            print(
+                "Could not connect to IBM Quantum: " + _safe_exc_text(exc),
+                file=sys.stderr,
+            )
+        sys.exit(1)
+
+
+def resolve_ibm_backend(service, name=None):
+    try:
+        if name:
+            return service.backend(name)
+        return service.least_busy(
+            operational=True,
+            simulator=False,
+            min_num_qubits=MIN_IBM_QUBITS,
+        )
+    except Exception as exc:
+        print(
+            "Could not select an IBM Quantum backend: " + _safe_exc_text(exc),
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
+def apply_quantum_args(args):
+    global _quantum_use_ibm, _quantum_shots, _ibm_backend
+
+    if getattr(args, "ibm_backend", None) and not args.ibm:
+        print("--ibm-backend requires --ibm.", file=sys.stderr)
+        sys.exit(1)
+    if args.shots is not None and args.shots < 1:
+        print("Please set --shots to an integer of at least 1.", file=sys.stderr)
+        sys.exit(1)
+
+    _quantum_use_ibm = bool(args.ibm)
+    if args.shots is not None:
+        _quantum_shots = args.shots
+    else:
+        _quantum_shots = DEFAULT_IBM_SHOTS if args.ibm else DEFAULT_SIM_SHOTS
+
+    if not args.ibm:
+        _ibm_backend = None
+        return
+
+    service = connect_ibm_service()
+    _ibm_backend = resolve_ibm_backend(service, args.ibm_backend)
+    backend_name = getattr(_ibm_backend, "name", None) or str(_ibm_backend)
+    print(f"Using IBM Quantum backend: {backend_name}", flush=True)
+    print(
+        "Queue waits can be long on the free Open Plan; "
+        "document SWAP tests are submitted as one batched job.",
+        flush=True,
+    )
+
+
+def configure_quantum_backend(*, use_ibm, backend=None, shots=None):
+    """Configure the SWAP-test backend. Used by tests to inject a fake QPU."""
+    global _quantum_use_ibm, _quantum_shots, _ibm_backend, _last_ibm_job_id
+
+    _quantum_use_ibm = bool(use_ibm)
+    if shots is not None:
+        _quantum_shots = shots
+    elif use_ibm:
+        _quantum_shots = DEFAULT_IBM_SHOTS
+    else:
+        _quantum_shots = DEFAULT_SIM_SHOTS
+    _ibm_backend = backend
+    _last_ibm_job_id = None
+
+
+def quantum_backend_info():
+    if _quantum_use_ibm:
+        name = getattr(_ibm_backend, "name", None) or (
+            str(_ibm_backend) if _ibm_backend is not None else "IBM Quantum"
+        )
+        return {"use_ibm": True, "backend": name, "shots": _quantum_shots}
+    return {"use_ibm": False, "backend": "AerSimulator", "shots": _quantum_shots}
+
+
+def get_embedder():
+    global _embedder
+    load_pipeline_deps()
+    if _embedder is None:
+        _embedder = SentenceTransformer(EMBEDDING_MODEL)
+    return _embedder
 
 
 def get_question(args):
@@ -69,7 +269,7 @@ def get_question(args):
     return question
 
 
-def ollama_generate(prompt, *, json_mode=False):
+def ollama_generate(prompt, *, json_mode=False, fatal=True):
     payload = {
         "model": OLLAMA_MODEL,
         "prompt": prompt,
@@ -81,33 +281,34 @@ def ollama_generate(prompt, *, json_mode=False):
         response = requests.post(OLLAMA_URL, json=payload, timeout=OLLAMA_TIMEOUT)
         response.raise_for_status()
         data = response.json()
-    except requests.ConnectionError:
-        print(
+    except requests.ConnectionError as exc:
+        _fail(
             "Could not connect to Ollama at http://localhost:11434. "
             "Start the Ollama server and try again.",
-            file=sys.stderr,
+            fatal=fatal,
+            exc=exc,
         )
-        sys.exit(1)
-    except requests.Timeout:
-        print(
+    except requests.Timeout as exc:
+        _fail(
             f"Ollama did not respond within {OLLAMA_TIMEOUT} seconds. "
             "Try again in a moment.",
-            file=sys.stderr,
+            fatal=fatal,
+            exc=exc,
         )
-        sys.exit(1)
     except requests.RequestException as exc:
-        print(f"Ollama request failed: {exc}", file=sys.stderr)
-        sys.exit(1)
-    except ValueError:
-        print("Ollama returned a response that was not valid JSON.", file=sys.stderr)
-        sys.exit(1)
+        _fail(f"Ollama request failed: {exc}", fatal=fatal, exc=exc)
+    except ValueError as exc:
+        _fail(
+            "Ollama returned a response that was not valid JSON.",
+            fatal=fatal,
+            exc=exc,
+        )
     text = data.get("response")
     if not isinstance(text, str):
-        print(
+        _fail(
             "Ollama returned a response that was missing the answer text.",
-            file=sys.stderr,
+            fatal=fatal,
         )
-        sys.exit(1)
     return text
 
 
@@ -179,11 +380,11 @@ def knowledge_base_prompt(question, n_docs):
     )
 
 
-def generate_knowledge_base(question, n_docs):
+def generate_knowledge_base(question, n_docs, *, fatal=True):
     prompt = knowledge_base_prompt(question, n_docs)
     passages = []
     try:
-        passages = parse_passages(ollama_generate(prompt, json_mode=True))
+        passages = parse_passages(ollama_generate(prompt, json_mode=True, fatal=fatal))
     except ValueError:
         passages = []
 
@@ -195,7 +396,9 @@ def generate_knowledge_base(question, n_docs):
             'strings in the form {"passages": ["..."]}.'
         )
         try:
-            retried = parse_passages(ollama_generate(retry_prompt, json_mode=True))
+            retried = parse_passages(
+                ollama_generate(retry_prompt, json_mode=True, fatal=fatal)
+            )
             if len(retried) > len(passages):
                 passages = retried
         except ValueError:
@@ -203,12 +406,11 @@ def generate_knowledge_base(question, n_docs):
 
     passages = passages[:n_docs]
     if not passages:
-        print(
+        _fail(
             "Could not parse a knowledge base from Ollama. "
             "Try running the question again.",
-            file=sys.stderr,
+            fatal=fatal,
         )
-        sys.exit(1)
     return passages
 
 
@@ -244,6 +446,8 @@ def compress_embeddings(doc_embeddings, query_embedding):
 
 def encode_vector(qc, vec, start_qubit):
     # Scale values to [0, pi] for Ry rotations
+    import numpy as np
+
     norm = np.linalg.norm(vec)
     normalized = vec / norm if norm > 0 else vec
     angles = np.arccos(np.clip(normalized, -1.0, 1.0))
@@ -251,10 +455,13 @@ def encode_vector(qc, vec, start_qubit):
         qc.ry(2 * theta, start_qubit + i)
 
 
-def multi_qubit_swap_test(vec_a, vec_b, shots=2048):
+def build_swap_test_circuit(vec_a, vec_b):
+    from qiskit import ClassicalRegister, QuantumCircuit, QuantumRegister
+
     n = len(vec_a)
-    # Qubit 0: ancilla | Qubits 1..n: query | Qubits n+1..2n: document
-    qc = QuantumCircuit(2 * n + 1, 1)
+    qreg = QuantumRegister(2 * n + 1, "q")
+    creg = ClassicalRegister(1, ANCILLA_CREG)
+    qc = QuantumCircuit(qreg, creg)
 
     encode_vector(qc, vec_a, 1)
     encode_vector(qc, vec_b, n + 1)
@@ -263,12 +470,192 @@ def multi_qubit_swap_test(vec_a, vec_b, shots=2048):
     for i in range(n):
         qc.cswap(0, 1 + i, n + 1 + i)
     qc.h(0)
-    qc.measure(0, 0)
+    qc.measure(qreg[0], creg[0])
+    return qc
 
-    sim = AerSimulator()
-    counts = sim.run(qc, shots=shots).result().get_counts()
-    prob_0 = counts.get("0", 0) / shots
-    return max(0.0, 2 * prob_0 - 1)
+
+def score_from_counts(counts, shots):
+    total = shots if shots else sum(counts.values())
+    if total <= 0:
+        return 0.0
+    zeros = counts.get("0", 0) + counts.get(0, 0)
+    return max(0.0, 2 * (zeros / total) - 1)
+
+
+def counts_from_sampler_pub(pub_result):
+    data = pub_result.data
+    register = getattr(data, ANCILLA_CREG, None)
+    if register is not None and hasattr(register, "get_counts"):
+        return register.get_counts()
+    for value in data.values():
+        if hasattr(value, "get_counts"):
+            return value.get_counts()
+    raise RuntimeError("Sampler result did not contain measurable counts")
+
+
+def run_aer_swap_tests(circuits, shots):
+    from qiskit_aer import AerSimulator
+
+    result = AerSimulator().run(circuits, shots=shots).result()
+    return [
+        score_from_counts(result.get_counts(index), shots)
+        for index in range(len(circuits))
+    ]
+
+
+def _job_status_text(job):
+    status = getattr(job, "status", None)
+    try:
+        status = status() if callable(status) else status
+    except Exception:
+        return ""
+    if status is None:
+        return ""
+    name = getattr(status, "name", None) or getattr(status, "value", None)
+    return str(name or status)
+
+
+def _job_finished(job):
+    for attr in ("done", "in_final_state"):
+        fn = getattr(job, attr, None)
+        if callable(fn):
+            try:
+                if fn():
+                    return True
+            except Exception:
+                pass
+    status = _job_status_text(job).lower()
+    return status in {
+        "done",
+        "completed",
+        "finished",
+        "error",
+        "failed",
+        "cancelled",
+        "canceled",
+    }
+
+
+def run_ibm_swap_tests(circuits, shots, backend, on_status=None):
+    global _last_ibm_job_id
+    from qiskit.transpiler.preset_passmanagers import generate_preset_pass_manager
+    from qiskit_ibm_runtime import SamplerV2
+
+    backend_name = getattr(backend, "name", None) or str(backend)
+    print(f"Transpiling {len(circuits)} SWAP-test circuit(s) for {backend_name}...", flush=True)
+    if on_status:
+        on_status(f"Transpiling {len(circuits)} SWAP-test circuit(s) for {backend_name}...")
+    pass_manager = generate_preset_pass_manager(
+        backend=backend,
+        optimization_level=3,
+    )
+    isa_circuits = [pass_manager.run(circuit) for circuit in circuits]
+
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            category=DeprecationWarning,
+            message=r".*SamplerV2.*",
+        )
+        sampler = SamplerV2(mode=backend)
+
+    job = sampler.run(isa_circuits, shots=shots)
+    job_id = job.job_id() if hasattr(job, "job_id") else None
+    _last_ibm_job_id = job_id
+    if job_id:
+        print(f"IBM job id: {job_id}", flush=True)
+    print(
+        "Waiting for the job to finish. Queue waits can be long on the free Open Plan.",
+        flush=True,
+    )
+    if on_status:
+        if job_id:
+            on_status(
+                f"Submitted IBM job {job_id}. Queue waits can be long on the free Open Plan."
+            )
+        else:
+            on_status("Waiting for the IBM job to finish. Queue waits can be long.")
+
+    if not _job_finished(job) and (
+        hasattr(job, "done") or hasattr(job, "status") or hasattr(job, "in_final_state")
+    ):
+        started = time.monotonic()
+        while not _job_finished(job):
+            elapsed = int(time.monotonic() - started)
+            status = _job_status_text(job) or "queued"
+            if on_status:
+                label = f"IBM job {job_id}" if job_id else "IBM job"
+                on_status(f"Waiting for {label} ({status}, {elapsed}s)...")
+            time.sleep(5)
+
+    result = job.result()
+    return [
+        score_from_counts(counts_from_sampler_pub(result[index]), shots)
+        for index in range(len(circuits))
+    ]
+
+
+def swap_test_scores(query_vector, doc_vectors, *, shots=None, backend=None, use_ibm=None, on_status=None):
+    global _last_ibm_job_id
+
+    if shots is None:
+        shots = _quantum_shots
+    if use_ibm is None:
+        use_ibm = _quantum_use_ibm
+    _last_ibm_job_id = None
+    if len(doc_vectors) == 0:
+        return []
+
+    circuits = [build_swap_test_circuit(query_vector, vec) for vec in doc_vectors]
+    if use_ibm:
+        ibm_backend = _ibm_backend if backend is None else backend
+        if ibm_backend is None:
+            raise PipelineError("IBM Quantum is selected, but no backend is configured.")
+        return run_ibm_swap_tests(
+            circuits, shots=shots, backend=ibm_backend, on_status=on_status
+        )
+    return run_aer_swap_tests(circuits, shots=shots)
+
+
+def multi_qubit_swap_test(vec_a, vec_b, shots=None):
+    if shots is None:
+        shots = _quantum_shots
+    return swap_test_scores(vec_a, [vec_b], shots=shots)[0]
+
+
+def retrieve_and_rank(question, n_docs=DEFAULT_DOCS, *, on_status=None):
+    """Generate passages, score them with the configured SWAP-test backend, and return metadata."""
+    info = quantum_backend_info()
+    if on_status:
+        on_status("Generating a knowledge base with Ollama...")
+    generated = generate_knowledge_base(question, n_docs, fatal=False)
+    generated, contrast = add_contrast_passages(generated)
+    documents = generated + contrast
+
+    if on_status:
+        on_status(
+            f"Running SWAP test on {info['backend']} "
+            f"({len(documents)} circuits, {info['shots']} shots)..."
+        )
+
+    embedder = get_embedder()
+    doc_embeddings = embedder.encode(documents)
+    query_embedding = embedder.encode([question])
+    doc_vectors, query_vector, _n_qubits = compress_embeddings(
+        doc_embeddings, query_embedding
+    )
+    scores = swap_test_scores(query_vector, doc_vectors, on_status=on_status)
+    scored_docs = sorted(zip(scores, documents), key=lambda item: item[0], reverse=True)
+    top = scored_docs[:TOP_K]
+    return {
+        "scored_docs": scored_docs,
+        "top_passages": [{"score": float(score), "text": text} for score, text in top],
+        "backend": info["backend"],
+        "use_ibm": info["use_ibm"],
+        "shots": info["shots"],
+        "circuits": len(documents),
+        "job_id": _last_ibm_job_id,
+    }
 
 
 def main():
@@ -276,6 +663,7 @@ def main():
     if args.docs < 1:
         print("Please set --docs to an integer of at least 1.", file=sys.stderr)
         sys.exit(1)
+    apply_quantum_args(args)
 
     question = get_question(args)
     generated = generate_knowledge_base(question, args.docs)
@@ -292,17 +680,15 @@ def main():
     print()
 
     load_pipeline_deps()
-    embedder = SentenceTransformer(EMBEDDING_MODEL)
+    embedder = get_embedder()
     doc_embeddings = embedder.encode(documents)
     query_embedding = embedder.encode([question])
     doc_vectors, query_vector, _n_qubits = compress_embeddings(
         doc_embeddings, query_embedding
     )
 
-    scored_docs = []
-    for text, vec in zip(documents, doc_vectors):
-        score = multi_qubit_swap_test(query_vector, vec)
-        scored_docs.append((score, text))
+    scores = swap_test_scores(query_vector, doc_vectors)
+    scored_docs = list(zip(scores, documents))
 
     scored_docs.sort(key=lambda item: item[0], reverse=True)
     top_context = "\n".join(f"- {text}" for _, text in scored_docs[:TOP_K])
