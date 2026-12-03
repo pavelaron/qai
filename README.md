@@ -122,9 +122,15 @@ Optional IBM credentials come from the `QISKIT_IBM_TOKEN` and `QISKIT_IBM_INSTAN
 ## How it works
 
 • Classical feature compression: Because quantum simulators handle only a few qubits efficiently, you first compress text into tiny 2D or 4D numerical vectors (for example, using TF-IDF or a small embedding model reduced via PCA).
-• Quantum state encoding: Each normalized vector is mapped onto qubit rotation angles (such as \(R_y(\theta)\) gates) so the quantum state represents the direction of the text vector.
+• Quantum state encoding: Each normalized vector is mapped onto qubit rotation angles (such as $`R_y(\theta)`$ gates) so the quantum state represents the direction of the text vector.
 • SWAP test circuit: A circuit uses an ancillary qubit, a Hadamard gate, and a controlled-SWAP (Fredkin) gate to compare the query state against a document state.
-• Similarity measurement: Measuring the ancillary qubit gives a probability \(P(0) = \frac{1}{2} + \frac{1}{2}\vert{}\langle \psi_{\text{query}} \vert{} \psi_{\text{doc}} \rangle\vert{}^2\). Higher probability of measuring 0 means the two texts are more similar.
+• Similarity measurement: Measuring the ancillary qubit gives a probability
+
+```math
+P(0) = \frac{1}{2} + \frac{1}{2}\left\vert\langle \psi_{\text{query}} \vert \psi_{\text{doc}} \rangle\right\vert^2
+```
+
+Higher probability of measuring 0 means the two texts are more similar.
 
 ## Connecting It to an LLM
 
