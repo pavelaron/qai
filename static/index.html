@@ -51,17 +51,20 @@
       min-height: 100%;
     }
 
+    .top-chrome {
+      position: sticky;
+      top: 0;
+      z-index: 2;
+      background: linear-gradient(180deg, rgba(11, 13, 18, 0.96) 78%, rgba(11, 13, 18, 0));
+      backdrop-filter: blur(16px);
+    }
+
     header {
       display: flex;
       align-items: center;
       justify-content: space-between;
       gap: 16px;
-      padding: 20px 24px 12px;
-      position: sticky;
-      top: 0;
-      z-index: 2;
-      background: linear-gradient(180deg, rgba(11, 13, 18, 0.94) 70%, rgba(11, 13, 18, 0));
-      backdrop-filter: blur(16px);
+      padding: 20px 24px 10px;
     }
 
     .brand {
@@ -405,8 +408,153 @@
       40% { opacity: 1; transform: translateY(-2px); }
     }
 
+    .tab-bar {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding: 0 24px 12px;
+      overflow-x: auto;
+      scrollbar-width: thin;
+    }
+
+    .chat-tab {
+      display: flex;
+      align-items: center;
+      gap: 2px;
+      min-width: 0;
+      max-width: 280px;
+      flex-shrink: 0;
+      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.03);
+      border-radius: 999px;
+      padding: 3px 4px 3px 4px;
+    }
+
+    .chat-tab.active {
+      background: var(--accent-soft);
+      border-color: rgba(137, 164, 255, 0.35);
+    }
+
+    .chat-tab.busy .chat-tab-label::before {
+      content: "";
+      display: inline-block;
+      width: 6px;
+      height: 6px;
+      margin-right: 6px;
+      border-radius: 50%;
+      background: var(--accent);
+      vertical-align: middle;
+      animation: blink 1.1s infinite ease-in-out;
+    }
+
+    .chat-tab-label,
+    .chat-tab-close {
+      border: 0;
+      background: transparent;
+      box-shadow: none;
+      color: inherit;
+    }
+
+    .chat-tab-label {
+      min-width: 0;
+      flex: 1;
+      padding: 5px 10px;
+      border-radius: 999px;
+      font-size: 12.5px;
+      text-align: left;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+
+    .chat-tab-close {
+      width: 22px;
+      height: 22px;
+      padding: 0;
+      margin-right: 2px;
+      border-radius: 50%;
+      color: var(--muted);
+      font-size: 15px;
+      line-height: 1;
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+
+    .chat-tab-label:hover,
+    .chat-tab-label:active,
+    .chat-tab-close:active,
+    .chat-tab.active .chat-tab-label:hover {
+      background: transparent;
+      transform: none;
+    }
+
+    .chat-tab-close:hover {
+      background: var(--danger-bg);
+      border-color: transparent;
+      color: var(--danger);
+      transform: none;
+    }
+
+    .modal {
+      position: fixed;
+      inset: 0;
+      z-index: 20;
+      display: grid;
+      place-items: center;
+      padding: 24px;
+    }
+
+    .modal[hidden] { display: none; }
+
+    .modal-backdrop {
+      position: absolute;
+      inset: 0;
+      background: rgba(6, 8, 14, 0.72);
+      backdrop-filter: blur(8px);
+    }
+
+    .modal-card {
+      position: relative;
+      width: min(420px, 100%);
+      background: var(--surface-solid);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      box-shadow: var(--shadow);
+      padding: 22px 22px 18px;
+    }
+
+    .modal-card h2 {
+      margin: 0 0 8px;
+      font-size: 18px;
+      letter-spacing: -0.03em;
+      font-weight: 650;
+    }
+
+    .modal-card p {
+      margin: 0 0 18px;
+      color: var(--muted);
+      line-height: 1.55;
+      font-size: 14.5px;
+    }
+
+    .modal-actions {
+      display: flex;
+      justify-content: flex-end;
+      gap: 10px;
+    }
+
+    button.danger-solid {
+      background: #c45c5c;
+      border-color: transparent;
+      color: white;
+      font-weight: 600;
+    }
+
+    button.danger-solid:hover { background: #d46969; }
+
     @media (max-width: 640px) {
-      header, main { padding-left: 14px; padding-right: 14px; }
+      header, main, .tab-bar { padding-left: 14px; padding-right: 14px; }
       .composer-wrap { padding: 0 12px 16px; }
       .model-pill { display: none; }
     }
@@ -414,6 +562,7 @@
 </head>
 <body>
   <div class="app">
+    <div class="top-chrome">
     <header>
       <div class="brand">
         <div class="mark" aria-hidden="true">
@@ -431,9 +580,11 @@
       <div class="header-actions">
         <span class="model-pill" id="model-name">Loading model…</span>
         <button type="button" class="ghost" id="stop-btn" hidden>Stop</button>
-        <button type="button" class="ghost danger" id="clear-btn">New chat</button>
+        <button type="button" class="ghost" id="clear-btn">New chat</button>
       </div>
     </header>
+    <div class="tab-bar" id="tab-bar" role="tablist" aria-label="Conversations"></div>
+    </div>
 
     <main>
       <div id="thread"></div>
@@ -457,8 +608,22 @@
     </div>
   </div>
 
+  <div id="close-dialog" class="modal" hidden>
+    <div class="modal-backdrop" data-close-cancel></div>
+    <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="close-dialog-title" aria-describedby="close-dialog-body">
+      <h2 id="close-dialog-title">Close this chat?</h2>
+      <p id="close-dialog-body">Are you sure you want to close this chat? The conversation will be removed.</p>
+      <div class="modal-actions">
+        <button type="button" class="ghost" id="close-dialog-cancel">Cancel</button>
+        <button type="button" class="danger-solid" id="close-dialog-confirm">Close chat</button>
+      </div>
+    </div>
+  </div>
+
   <script>
-    const STORAGE_KEY = "qai-chat-messages";
+    const STORAGE_KEY = "qai-chat-sessions";
+    const LEGACY_STORAGE_KEY = "qai-chat-messages";
+    const TITLE_MAX = 32;
     const thread = document.getElementById("thread");
     const form = document.getElementById("form");
     const input = document.getElementById("input");
@@ -468,10 +633,15 @@
     const errorBox = document.getElementById("error");
     const modelName = document.getElementById("model-name");
     const statusHint = document.getElementById("status-hint");
+    const tabBar = document.getElementById("tab-bar");
+    const closeDialog = document.getElementById("close-dialog");
+    const closeDialogCancel = document.getElementById("close-dialog-cancel");
+    const closeDialogConfirm = document.getElementById("close-dialog-confirm");
 
-    let messages = loadMessages();
-    let busy = false;
-    let abortController = null;
+    let sessions = [];
+    let activeId = null;
+    let pendingCloseId = null;
+    let dialogLastFocus = null;
     let modelLabel = "llama3.2";
 
     const emptyMark = `<div class="mark" aria-hidden="true">
@@ -482,21 +652,272 @@
       </svg>
     </div>`;
 
-    function loadMessages() {
+    function newId() {
+      if (window.crypto && typeof window.crypto.randomUUID === "function") {
+        return window.crypto.randomUUID();
+      }
+      return "chat-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 10);
+    }
+
+    function titleFromMessages(messages) {
+      const first = (messages || []).find((item) => item && item.role === "user" && String(item.content || "").trim());
+      if (!first) return "New chat";
+      const text = first.content.trim().replace(/\s+/g, " ");
+      if (text.length <= TITLE_MAX) return text;
+      return text.slice(0, TITLE_MAX - 1) + "…";
+    }
+
+    function sanitizeMessages(list) {
+      if (!Array.isArray(list)) return [];
+      const cleaned = [];
+      for (const item of list) {
+        if (!item || (item.role !== "user" && item.role !== "assistant") || typeof item.content !== "string") continue;
+        const msg = { role: item.role, content: item.content };
+        if (typeof item.warning === "string" && item.warning) msg.warning = item.warning;
+        if (item.ranking && typeof item.ranking === "object") msg.ranking = item.ranking;
+        cleaned.push(msg);
+      }
+      while (cleaned.length && cleaned[cleaned.length - 1].role === "assistant" && !cleaned[cleaned.length - 1].content) {
+        cleaned.pop();
+      }
+      return cleaned;
+    }
+
+    function createSession(messages) {
+      const cleaned = sanitizeMessages(messages);
+      return {
+        id: newId(),
+        title: titleFromMessages(cleaned),
+        messages: cleaned,
+        draft: "",
+        error: "",
+        statusHint: "",
+        busy: false,
+        abortController: null,
+      };
+    }
+
+    function activeSession() {
+      return sessions.find((session) => session.id === activeId) || sessions[0];
+    }
+
+    function isActive(session) {
+      return !!(session && session.id === activeId);
+    }
+
+    function persistableMessages(messages) {
+      return sanitizeMessages(
+        (messages || []).map((item) => ({
+          role: item.role,
+          content: item.content || "",
+          warning: item.warning,
+          ranking: item.ranking,
+        }))
+      );
+    }
+
+    function saveSessions() {
+      const payload = {
+        activeId,
+        sessions: sessions.map((session) => ({
+          id: session.id,
+          title: titleFromMessages(session.messages) || session.title || "New chat",
+          messages: persistableMessages(session.messages),
+          draft: typeof session.draft === "string" ? session.draft : "",
+        })),
+      };
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(payload));
+    }
+
+    function loadSessions() {
       try {
         const raw = localStorage.getItem(STORAGE_KEY);
-        const parsed = raw ? JSON.parse(raw) : [];
-        if (!Array.isArray(parsed)) return [];
-        return parsed.filter(
-          (item) => item && (item.role === "user" || item.role === "assistant") && typeof item.content === "string"
-        );
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const loaded = Array.isArray(parsed && parsed.sessions) ? parsed.sessions : [];
+          const next = [];
+          for (const item of loaded) {
+            if (!item || typeof item !== "object") continue;
+            const session = createSession(item.messages);
+            if (typeof item.id === "string" && item.id.trim()) session.id = item.id.trim().slice(0, 80);
+            if (typeof item.draft === "string") session.draft = item.draft;
+            session.title = titleFromMessages(session.messages);
+            next.push(session);
+          }
+          if (next.length) {
+            sessions = next;
+            activeId = next.some((session) => session.id === parsed.activeId) ? parsed.activeId : next[0].id;
+            return;
+          }
+        }
+        const legacyRaw = localStorage.getItem(LEGACY_STORAGE_KEY);
+        if (legacyRaw) {
+          const legacy = sanitizeMessages(JSON.parse(legacyRaw));
+          const session = createSession(legacy);
+          sessions = [session];
+          activeId = session.id;
+          saveSessions();
+          localStorage.removeItem(LEGACY_STORAGE_KEY);
+          return;
+        }
       } catch (err) {
-        return [];
+        // Fall through to a fresh empty tab.
+      }
+      const session = createSession([]);
+      sessions = [session];
+      activeId = session.id;
+    }
+
+    function showError(message) {
+      if (!message) {
+        errorBox.hidden = true;
+        errorBox.textContent = "";
+        return;
+      }
+      errorBox.hidden = false;
+      errorBox.textContent = message;
+    }
+
+    function resizeInput() {
+      input.style.height = "auto";
+      input.style.height = Math.min(input.scrollHeight, 180) + "px";
+    }
+
+    function syncChrome() {
+      const session = activeSession();
+      const busy = !!(session && session.busy);
+      sendBtn.disabled = busy || !input.value.trim();
+      stopBtn.hidden = !busy;
+      statusHint.textContent = busy ? (session.statusHint || "Generating…") : "";
+      showError(session && session.error ? session.error : "");
+    }
+
+    function setSessionBusy(session, next, status) {
+      session.busy = next;
+      if (!next) session.statusHint = "";
+      else if (status) session.statusHint = status;
+      else if (!session.statusHint) session.statusHint = "Generating…";
+      if (isActive(session)) syncChrome();
+      renderTabs();
+    }
+
+    function renderTabs() {
+      tabBar.innerHTML = "";
+      const canClose = sessions.length > 1;
+      for (const session of sessions) {
+        const tab = document.createElement("div");
+        tab.className = "chat-tab" + (session.id === activeId ? " active" : "") + (session.busy ? " busy" : "");
+        tab.setAttribute("role", "tab");
+        tab.setAttribute("aria-selected", session.id === activeId ? "true" : "false");
+        tab.dataset.id = session.id;
+
+        const label = document.createElement("button");
+        label.type = "button";
+        label.className = "chat-tab-label";
+        label.textContent = session.title || "New chat";
+        label.title = session.title || "New chat";
+        label.addEventListener("click", () => switchTo(session.id));
+        tab.appendChild(label);
+
+        if (canClose) {
+          const close = document.createElement("button");
+          close.type = "button";
+          close.className = "chat-tab-close";
+          close.setAttribute("aria-label", "Close " + (session.title || "chat"));
+          close.title = "Close chat";
+          close.textContent = "×";
+          close.addEventListener("click", (event) => {
+            event.preventDefault();
+            event.stopPropagation();
+            requestClose(session.id);
+          });
+          tab.appendChild(close);
+        }
+
+        tabBar.appendChild(tab);
       }
     }
 
-    function saveMessages() {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(messages));
+    function switchTo(id) {
+      if (!id || id === activeId) return;
+      const next = sessions.find((session) => session.id === id);
+      if (!next) return;
+      const prev = activeSession();
+      if (prev) prev.draft = input.value;
+      activeId = next.id;
+      input.value = next.draft || "";
+      resizeInput();
+      saveSessions();
+      renderTabs();
+      render();
+      syncChrome();
+      input.focus();
+    }
+
+    function addSession() {
+      const prev = activeSession();
+      if (prev) prev.draft = input.value;
+      const session = createSession([]);
+      sessions.push(session);
+      activeId = session.id;
+      input.value = "";
+      resizeInput();
+      saveSessions();
+      renderTabs();
+      render();
+      syncChrome();
+      input.focus();
+    }
+
+    function closeSession(id) {
+      if (sessions.length <= 1) return;
+      const index = sessions.findIndex((session) => session.id === id);
+      if (index < 0) return;
+      const session = sessions[index];
+      if (session.abortController) session.abortController.abort();
+      sessions.splice(index, 1);
+      if (activeId === id) {
+        const neighbour = sessions[index] || sessions[index - 1];
+        activeId = neighbour.id;
+        input.value = neighbour.draft || "";
+        resizeInput();
+      }
+      saveSessions();
+      renderTabs();
+      render();
+      syncChrome();
+      input.focus();
+    }
+
+    function dialogButtons() {
+      return [closeDialogCancel, closeDialogConfirm];
+    }
+
+    function openCloseDialog() {
+      dialogLastFocus = document.activeElement;
+      closeDialog.hidden = false;
+      closeDialogCancel.focus();
+    }
+
+    function hideCloseDialog() {
+      closeDialog.hidden = true;
+      pendingCloseId = null;
+      const target = dialogLastFocus && typeof dialogLastFocus.focus === "function" ? dialogLastFocus : input;
+      dialogLastFocus = null;
+      target.focus();
+    }
+
+    function requestClose(id) {
+      if (sessions.length <= 1) return;
+      if (!sessions.some((session) => session.id === id)) return;
+      pendingCloseId = id;
+      openCloseDialog();
+    }
+
+    function confirmClose() {
+      const id = pendingCloseId;
+      hideCloseDialog();
+      if (id) closeSession(id);
     }
 
     function escapeHtml(text) {
@@ -526,31 +947,9 @@
       return html.replace(/@@BLOCK(\d+)@@/g, (_, i) => blocks[Number(i)]);
     }
 
-    function showError(message) {
-      if (!message) {
-        errorBox.hidden = true;
-        errorBox.textContent = "";
-        return;
-      }
-      errorBox.hidden = false;
-      errorBox.textContent = message;
-    }
-
-    function resizeInput() {
-      input.style.height = "auto";
-      input.style.height = Math.min(input.scrollHeight, 180) + "px";
-    }
-
-    function setBusy(next, status) {
-      busy = next;
-      sendBtn.disabled = next || !input.value.trim();
-      stopBtn.hidden = !next;
-      if (!next) statusHint.textContent = "";
-      else if (status) statusHint.textContent = status;
-      else if (!statusHint.textContent) statusHint.textContent = "Generating…";
-    }
-
     function render(opts = {}) {
+      const session = activeSession();
+      const messages = session ? session.messages : [];
       const stickToBottom = !opts.keepScroll;
       if (!messages.length) {
         thread.innerHTML = `<div class="empty">${emptyMark}
@@ -602,7 +1001,6 @@
       }
     }
 
-
     function renderRanking(ranking) {
       const box = document.createElement("div");
       box.className = "ranking-meta";
@@ -652,34 +1050,41 @@
             ? `Local LLM with SWAP-test ranking on ${backend}`
             : "Local LLM with SWAP-test ranking on Aer";
         }
-        if (!messages.length) render();
+        const session = activeSession();
+        if (session && !session.messages.length) render();
       } catch (err) {
         modelName.textContent = modelLabel;
+        const session = activeSession();
+        if (session) session.error = "Could not reach the chat server.";
         showError("Could not reach the chat server.");
       }
     }
 
     async function sendMessage(text) {
-      if (busy) return;
-      showError("");
-      messages.push({ role: "user", content: text });
+      const session = activeSession();
+      if (!session || session.busy) return;
+      session.error = "";
+      if (isActive(session)) showError("");
+      session.messages.push({ role: "user", content: text });
+      session.title = titleFromMessages(session.messages);
       const assistant = { role: "assistant", content: "", pending: true };
-      messages.push(assistant);
-      saveMessages();
-      render({ smooth: true });
-      setBusy(true, "Preparing SWAP-test ranking…");
-      abortController = new AbortController();
+      session.messages.push(assistant);
+      saveSessions();
+      renderTabs();
+      if (isActive(session)) render({ smooth: true });
+      setSessionBusy(session, true, "Preparing SWAP-test ranking…");
+      session.abortController = new AbortController();
 
       try {
-        const history = messages
+        const history = session.messages
           .slice(0, -1)
           .map(({ role, content }) => ({ role, content }));
 
         const res = await fetch("/api/chat", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ messages: history }),
-          signal: abortController.signal,
+          body: JSON.stringify({ messages: history, conversation_id: session.id }),
+          signal: session.abortController.signal,
         });
 
         const contentType = res.headers.get("content-type") || "";
@@ -717,22 +1122,25 @@
             if (event.error) throw new Error(event.error);
             if (event.status) {
               assistant.status = event.status;
-              statusHint.textContent = event.status;
-              render();
+              session.statusHint = event.status;
+              if (isActive(session)) {
+                statusHint.textContent = event.status;
+                render();
+              }
             }
             if (event.warning) {
               assistant.warning = event.warning;
-              render();
+              if (isActive(session)) render();
             }
             if (event.ranking) {
               assistant.ranking = event.ranking;
-              render();
+              if (isActive(session)) render();
             }
             if (event.content) {
               assistant.content += event.content;
               sawToken = true;
               delete assistant.status;
-              render();
+              if (isActive(session)) render();
             }
             if (event.done && !sawToken && !assistant.content) {
               assistant.content = "";
@@ -748,37 +1156,52 @@
           if (!assistant.content) assistant.content = "(stopped)";
         } else {
           const message = err && err.message ? err.message : "Something went wrong.";
-          showError(message);
+          session.error = message;
+          if (isActive(session)) showError(message);
           if (!assistant.content) {
-            messages.pop();
-            if (messages.length && messages[messages.length - 1].role === "user") {
-              input.value = messages.pop().content;
-              resizeInput();
+            session.messages.pop();
+            if (session.messages.length && session.messages[session.messages.length - 1].role === "user") {
+              const userText = session.messages.pop().content;
+              session.title = titleFromMessages(session.messages);
+              if (isActive(session)) {
+                input.value = userText;
+                resizeInput();
+              } else {
+                session.draft = userText;
+              }
             }
           }
         }
       } finally {
         delete assistant.pending;
-        abortController = null;
-        setBusy(false);
-        saveMessages();
-        render();
-        input.focus();
+        session.abortController = null;
+        setSessionBusy(session, false);
+        saveSessions();
+        renderTabs();
+        if (isActive(session)) {
+          render();
+          input.focus();
+        }
       }
     }
 
     form.addEventListener("submit", (event) => {
       event.preventDefault();
+      const session = activeSession();
       const text = input.value.trim();
-      if (!text || busy) return;
+      if (!session || !text || session.busy) return;
       input.value = "";
+      session.draft = "";
       resizeInput();
       sendBtn.disabled = true;
       sendMessage(text);
     });
 
     input.addEventListener("input", () => {
+      const session = activeSession();
+      if (session) session.draft = input.value;
       resizeInput();
+      const busy = !!(session && session.busy);
       sendBtn.disabled = busy || !input.value.trim();
     });
 
@@ -790,21 +1213,48 @@
     });
 
     clearBtn.addEventListener("click", () => {
-      if (busy && abortController) abortController.abort();
-      messages = [];
-      saveMessages();
-      showError("");
-      render();
-      input.focus();
+      addSession();
     });
 
     stopBtn.addEventListener("click", () => {
-      if (abortController) abortController.abort();
+      const session = activeSession();
+      if (session && session.abortController) session.abortController.abort();
     });
 
+    closeDialogCancel.addEventListener("click", () => hideCloseDialog());
+    closeDialogConfirm.addEventListener("click", () => confirmClose());
+    closeDialog.addEventListener("click", (event) => {
+      if (event.target && event.target.hasAttribute("data-close-cancel")) hideCloseDialog();
+    });
+    document.addEventListener("keydown", (event) => {
+      if (closeDialog.hidden) return;
+      if (event.key === "Escape") {
+        event.preventDefault();
+        hideCloseDialog();
+        return;
+      }
+      if (event.key !== "Tab") return;
+      const buttons = dialogButtons();
+      const first = buttons[0];
+      const last = buttons[buttons.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    });
+
+    loadSessions();
+    const start = activeSession();
+    if (start) input.value = start.draft || "";
+    renderTabs();
     render();
     resizeInput();
+    syncChrome();
     loadMeta();
+
   </script>
 </body>
 </html>

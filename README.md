@@ -77,7 +77,7 @@ To save the free IBM Open Plan minutes, ranking runs only on the first user mess
 .venv/bin/python chat_server.py --ibm --rank-every
 ```
 
-Replies stream from the model as tokens arrive, and the conversation is kept in this browser (including local storage). Press Ctrl+C in the terminal to stop the server. IBM queue waits can be long; the chat window shows a status update rather than hanging silently. If ranking fails, the server falls back to a direct chat answer and shows a warning.
+Replies stream from the model as tokens arrive, and conversations are kept in this browser as tabs (including local storage). Click New chat to open another conversation, and close a tab after confirming. The last remaining tab cannot be closed. Press Ctrl+C in the terminal to stop the server. IBM queue waits can be long; the chat window shows a status update rather than hanging silently. If ranking fails, the server falls back to a direct chat answer and shows a warning.
 
 ## IBM Quantum hardware (optional)
 
