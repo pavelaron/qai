@@ -36,7 +36,7 @@ python main.py "What is quantum entanglement?"
 Or, without activating the environment:
 
 ```bash
-.venv/bin/python main.py "What is quantum entanglement?"
+./main "What is quantum entanglement?"
 ```
 
 If you omit the question, the script prompts for one:
@@ -63,7 +63,7 @@ A small local web UI that chats with the same Ollama model and runs the SWAP-tes
 With Ollama running:
 
 ```bash
-.venv/bin/python chat_server.py
+./chat_server
 ```
 
 Then open http://127.0.0.1:8765. On each new question the server generates a small knowledge base, ranks the passages with the SWAP test (Aer by default, or IBM if you passed `--ibm`), and streams an answer that can only use the top-ranked context. The UI shows a short status line while that is happening, then the backend, job id (when using IBM), and top passages.
@@ -71,10 +71,10 @@ Then open http://127.0.0.1:8765. On each new question the server generates a sma
 To save the free IBM Open Plan minutes, ranking runs only on the first user message in a conversation. Follow-ups reuse that ranking and do not submit a new IBM job. Start a new chat to rank a different question, or pass `--rank-every` to re-rank on every message. `--docs` and `--shots` work the same as in `main.py`.
 
 ```bash
-.venv/bin/python chat_server.py
-.venv/bin/python chat_server.py --ibm
-.venv/bin/python chat_server.py --ibm --ibm-backend ibm_brisbane --shots 256 --docs 6
-.venv/bin/python chat_server.py --ibm --rank-every
+./chat_server
+./chat_server --ibm
+./chat_server --ibm --ibm-backend ibm_brisbane --shots 256 --docs 6
+./chat_server --ibm --rank-every
 ```
 
 Replies stream from the model as tokens arrive, and conversations are kept in this browser as tabs (including local storage). Click New chat to open another conversation, and close a tab after confirming. The last remaining tab cannot be closed. Press Ctrl+C in the terminal to stop the server. IBM queue waits can be long; the chat window shows a status update rather than hanging silently. If ranking fails, the server falls back to a direct chat answer and shows a warning.
@@ -89,9 +89,9 @@ Get a free API key from the [IBM Quantum Platform](https://quantum.cloud.ibm.com
 export QISKIT_IBM_TOKEN="your-api-key"
 export QISKIT_IBM_INSTANCE="your-crn"   # optional
 
-.venv/bin/python main.py --ibm "What is quantum entanglement?"
-.venv/bin/python main.py --ibm --ibm-backend ibm_brisbane --shots 256 "What is quantum entanglement?"
-.venv/bin/python chat_server.py --ibm
+./main --ibm "What is quantum entanglement?"
+./main --ibm --ibm-backend ibm_brisbane --shots 256 "What is quantum entanglement?"
+./chat_server --ibm
 ```
 
 When the chat server submits a real IBM job, the terminal looks like this:

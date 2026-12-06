@@ -39,7 +39,7 @@ from main import (
     retrieve_and_rank,
 )
 
-STATIC_DIR = ROOT / "static"
+STATIC_DIR = ROOT.parent / "static"
 OLLAMA_CHAT_URL = OLLAMA_URL.replace("/api/generate", "/api/chat")
 HOST = "127.0.0.1"
 PORT = 8765
@@ -47,7 +47,6 @@ ALLOWED_ROLES = {"system", "user", "assistant"}
 MAX_MESSAGES = 100
 MAX_CONTENT_LENGTH = 32_000
 MAX_BODY_BYTES = 2_000_000
-MAX_CONVERSATION_ID_LENGTH = 80
 CONNECT_TIMEOUT = 10
 STREAM_TIMEOUT = 300
 
@@ -55,8 +54,7 @@ DOCS = DEFAULT_DOCS
 RANK_EVERY = False
 PIPELINE_LOCK = threading.Lock()
 # Reuse SWAP-test results across follow-ups in the same conversation.
-# Keyed by conversation id (when the UI sends one) and the first user question,
-# so each chat tab keeps its own ranking and can skip extra IBM jobs.
+# Keyed by the first user question so a single-user local UI can skip extra IBM jobs.
 RANKING_CACHE = {}
 
 
@@ -116,8 +114,6 @@ class ChatHandler(SimpleHTTPRequestHandler):
             self._send_json(400, {"error": error})
             return
 
-        conversation_id = conversation_id_from_payload(payload)
-
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-cache, no-transform")
@@ -127,22 +123,17 @@ class ChatHandler(SimpleHTTPRequestHandler):
         self.close_connection = True
 
         try:
-            self._run_chat(messages, conversation_id)
+            self._run_chat(messages)
         except (BrokenPipeError, ConnectionResetError):
             pass
 
-    def _run_chat(self, messages, conversation_id=""):
+    def _run_chat(self, messages):
         question = messages[-1]["content"].strip()
         ranking = None
         warning = None
         try:
             self._write_sse({"status": "Preparing SWAP-test ranking..."})
-            ranking = resolve_ranking(
-                messages,
-                question,
-                conversation_id=conversation_id,
-                on_status=self._status,
-            )
+            ranking = resolve_ranking(messages, question, on_status=self._status)
             if ranking:
                 event = ranking_event(ranking)
                 self._write_sse({"ranking": event, "status": ranking_status_line(event)})
@@ -281,21 +272,8 @@ def user_message_count(messages):
     return sum(1 for item in messages if item["role"] == "user")
 
 
-def conversation_id_from_payload(payload):
-    cid = payload.get("conversation_id")
-    if not isinstance(cid, str):
-        return ""
-    cleaned = "".join(ch for ch in cid.strip() if ch.isprintable())
-    return cleaned[:MAX_CONVERSATION_ID_LENGTH]
-
-
-def cache_key(messages, conversation_id=""):
-    question = first_user_text(messages).casefold()
-    if not question:
-        return ""
-    if conversation_id:
-        return f"{conversation_id}:{question}"
-    return question
+def cache_key(messages):
+    return first_user_text(messages).casefold()
 
 
 def ranking_event(ranking):
@@ -358,8 +336,8 @@ def messages_with_context(messages, top_passages):
     return [{"role": "system", "content": system}] + list(messages)
 
 
-def resolve_ranking(messages, question, on_status=None, conversation_id=""):
-    key = cache_key(messages, conversation_id)
+def resolve_ranking(messages, question, on_status=None):
+    key = cache_key(messages)
     reuse = (not RANK_EVERY) and user_message_count(messages) > 1
     if reuse:
         cached = RANKING_CACHE.get(key) if key else None
