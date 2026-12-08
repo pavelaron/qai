@@ -30,7 +30,6 @@
 
     html, body {
       margin: 0;
-      height: 100%;
       background:
         radial-gradient(1200px 500px at 50% -10%, var(--bg-glow), transparent 60%),
         var(--bg);
@@ -46,8 +45,6 @@
     .app {
       display: flex;
       flex-direction: column;
-      width: min(860px, 100%);
-      margin: 0 auto;
       min-height: 100%;
     }
 
@@ -160,6 +157,8 @@
       flex: 1;
       display: flex;
       flex-direction: column;
+      width: min(860px, 100%);
+      margin: 0 auto;
       padding: 8px 20px 16px;
     }
 
