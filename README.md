@@ -83,12 +83,21 @@ Replies stream from the model as tokens arrive, and conversations are kept in th
 
 The SWAP test uses a local `AerSimulator` unless you pass `--ibm`. With `--ibm`, the document circuits are transpiled (`optimization_level` 3) and submitted as one batched IBM Sampler job, which is kinder to the free Open Plan's monthly runtime. If you do not name a backend, the program picks the least-busy operational QPU with at least 9 qubits. The default shot count is 2048 on the simulator and 512 on IBM; override it with `--shots`. Queue waits can be long.
 
-Get a free API key from the [IBM Quantum Platform](https://quantum.cloud.ibm.com/). The program reads `QISKIT_IBM_TOKEN` and, optionally, `QISKIT_IBM_INSTANCE` (your instance CRN), or a previously saved IBM account. It does not write credentials to disk.
+Get a free API key from the [IBM Quantum Platform](https://quantum.cloud.ibm.com/). Copy the example env file and put the key in `.env` at the project root. `./main` and `./chat_server` load that file on startup. `.env` is gitignored; do not commit it.
 
 ```bash
-export QISKIT_IBM_TOKEN="your-api-key"
-export QISKIT_IBM_INSTANCE="your-crn"   # optional
+cp .env.example .env
+```
 
+```
+QISKIT_IBM_TOKEN=your-api-key
+QISKIT_IBM_INSTANCE=your-crn            # optional, your instance CRN
+QISKIT_IBM_CHANNEL=ibm_quantum_platform # optional
+```
+
+`QISKIT_IBM_TOKEN` is required for `--ibm`. Instance and channel are optional. A previously saved IBM account still works if `.env` has no token. The program does not write credentials to disk.
+
+```bash
 ./main --ibm "What is quantum entanglement?"
 ./main --ibm --ibm-backend ibm_brisbane --shots 256 "What is quantum entanglement?"
 ./chat_server --ibm
@@ -117,7 +126,7 @@ These values are set in `main.py`, except for the question, `--docs`, `--rank-ev
 - Default passage count: 8 on-topic passages, plus 2 fixed off-topic contrast passages (pasta and photosynthesis) so the ranking has clear negatives
 - SWAP-test shots: 2048 on the simulator, 512 on IBM, overridable with `--shots`
 
-Optional IBM credentials come from the `QISKIT_IBM_TOKEN` and `QISKIT_IBM_INSTANCE` environment variables, or from a saved IBM account. There is no other config file.
+Optional IBM credentials come from `.env` in the project root (`QISKIT_IBM_TOKEN`, and optionally `QISKIT_IBM_INSTANCE` and `QISKIT_IBM_CHANNEL`). See `.env.example`. A previously saved IBM account is used when `.env` has no token.
 
 ## How it works
 
@@ -156,4 +165,4 @@ Higher probability of measuring 0 means the two texts are more similar.
 
 **Knowledge base parsing failed.** The script asks Ollama for strict JSON and retries once if the reply cannot be parsed. If it still fails, it exits with a short message; run the question again. In the chat UI, ranking failure falls back to a direct chat answer and shows a warning.
 
-**IBM Quantum credentials are missing.** `--ibm` needs a free API key from https://quantum.cloud.ibm.com/. Set `QISKIT_IBM_TOKEN` (and optionally `QISKIT_IBM_INSTANCE`) or use a saved IBM account, then rerun. The program will not write a token file for you.
+**IBM Quantum credentials are missing.** `--ibm` needs a free API key from https://quantum.cloud.ibm.com/. Copy `.env.example` to `.env`, set `QISKIT_IBM_TOKEN` (and optionally `QISKIT_IBM_INSTANCE`), then rerun. A saved IBM account also works. The program will not write a token file for you.

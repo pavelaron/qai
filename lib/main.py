@@ -5,8 +5,12 @@ import re
 import sys
 import time
 import warnings
-
 import requests
+
+from dotenv import load_dotenv
+from pathlib import Path
+
+load_dotenv(Path(__file__).parent.parent / ".env")
 
 OLLAMA_URL = "http://localhost:11434/api/generate"
 OLLAMA_MODEL = "llama3.2"
@@ -146,9 +150,9 @@ def _fail(message, *, fatal=True, exc=None):
 def connect_ibm_service():
     from qiskit_ibm_runtime import QiskitRuntimeService
 
-    token = os.environ.get("QISKIT_IBM_TOKEN")
-    instance = os.environ.get("QISKIT_IBM_INSTANCE")
-    channel = os.environ.get("QISKIT_IBM_CHANNEL") or "ibm_quantum_platform"
+    token = os.getenv("QISKIT_IBM_TOKEN")
+    instance = os.getenv("QISKIT_IBM_INSTANCE")
+    channel = os.getenv("QISKIT_IBM_CHANNEL") or "ibm_quantum_platform"
 
     if token:
         kwargs = {"channel": channel, "token": token}
