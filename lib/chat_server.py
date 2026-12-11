@@ -7,8 +7,8 @@ Start the server with:
 
 Then open http://127.0.0.1:8765
 
-With --ibm, the first user question in a conversation runs the SWAP-test
-ranking pipeline (one batched IBM job) and injects the top passages as
+With --ibm or --qi, the first user question in a conversation runs the SWAP-test
+ranking pipeline (one batched hardware job) and injects the top passages as
 context. Follow-ups reuse that ranking unless you pass --rank-every.
 """
 
@@ -54,7 +54,7 @@ DOCS = DEFAULT_DOCS
 RANK_EVERY = False
 PIPELINE_LOCK = threading.Lock()
 # Reuse SWAP-test results across follow-ups in the same conversation.
-# Keyed by the first user question so a single-user local UI can skip extra IBM jobs.
+# Keyed by the first user question so a single-user local UI can skip extra hardware jobs.
 RANKING_CACHE = {}
 
 
@@ -76,6 +76,7 @@ class ChatHandler(SimpleHTTPRequestHandler):
                     "ollama": OLLAMA_CHAT_URL,
                     "backend": info["backend"],
                     "use_ibm": info["use_ibm"],
+                    "use_qi": info["use_qi"],
                     "shots": info["shots"],
                     "docs": DOCS,
                     "rank": "every" if RANK_EVERY else "first-question",
@@ -280,6 +281,7 @@ def ranking_event(ranking):
     return {
         "backend": ranking.get("backend"),
         "use_ibm": bool(ranking.get("use_ibm")),
+        "use_qi": bool(ranking.get("use_qi")),
         "shots": ranking.get("shots"),
         "circuits": ranking.get("circuits"),
         "job_id": ranking.get("job_id"),
@@ -317,7 +319,7 @@ def log_ranking(ranking):
         print(
             f"SWAP test: reusing ranking from the first question "
             f"(backend={backend} circuits={circuits} shots={shots} "
-            f"job_id={job_id}; no new IBM job)",
+            f"job_id={job_id}; no new quantum job)",
             flush=True,
         )
         return
@@ -353,7 +355,7 @@ def resolve_ranking(messages, question, on_status=None):
             return reused
         print(
             "SWAP test: follow-up with no cached ranking; answering from the "
-            "conversation only (no new IBM job).",
+            "conversation only (no new quantum job).",
             flush=True,
         )
         if on_status:
@@ -399,7 +401,7 @@ def parse_args(argv=None):
         help=(
             "Run SWAP-test ranking on every user message. "
             "Default: only the first question in a conversation; "
-            "follow-ups reuse that ranking and do not submit a new IBM job."
+            "follow-ups reuse that ranking and do not submit a new hardware job."
         ),
     )
     return parser.parse_args(argv)

@@ -1,4 +1,74 @@
 #!/bin/bash
+# Usage: launcher for lib/SCRIPT. With --qi it uses .venv-qi and logs in to
+# Quantum Inspire first if needed; otherwise it uses the main .venv.
 
-cd "$(dirname "$0")"
-exec .venv/bin/python ./lib/chat_server.py "$@"
+cd "$(dirname "$0")" || exit 1
+
+SCRIPT="chat_server.py"
+
+use_qi=0
+skip_login=0
+has_ibm=0
+for arg in "$@"; do
+  case "$arg" in
+    --qi) use_qi=1 ;;
+    --ibm) has_ibm=1 ;;
+    -h|--help) skip_login=1 ;;
+  esac
+done
+# Let the program itself report bad flag combinations or print help.
+if [[ $has_ibm -eq 1 ]]; then
+  skip_login=1
+fi
+
+if [[ $use_qi -eq 0 ]]; then
+  exec .venv/bin/python "./lib/$SCRIPT" "$@"
+fi
+
+QI_PY=".venv-qi/bin/python"
+QI_CLI=".venv-qi/bin/qi"
+
+if [[ ! -x "$QI_PY" || ! -x "$QI_CLI" ]]; then
+  echo "The Quantum Inspire environment .venv-qi is missing. Create it with:" >&2
+  echo >&2
+  echo "  python3.12 -m venv .venv-qi && grep -v -E '^(qiskit==|qiskit-ibm-runtime)' requirements.txt | .venv-qi/bin/pip install -r /dev/stdin 'qiskit-quantuminspire==0.18.6' quantuminspire qiskit-ibm-runtime==0.51.0" >&2
+  exit 1
+fi
+
+check_login() {
+  "$QI_PY" ./lib/qi_login_check.py
+  return $?
+}
+
+status=0
+if [[ $skip_login -eq 0 ]]; then
+  check_login
+  status=$?
+fi
+
+if [[ $status -eq 2 ]]; then
+  echo "Could not check the Quantum Inspire login (see above). Check your network and try again." >&2
+  exit 1
+fi
+
+if [[ $status -ne 0 ]]; then
+  echo "Logging in to Quantum Inspire: approve the sign-in in the browser window that opens." >&2
+  "$QI_CLI" login
+  login_status=$?
+  if [[ $login_status -ne 0 ]]; then
+    echo "Quantum Inspire login failed or was cancelled (exit code $login_status). Nothing was run." >&2
+    exit 1
+  fi
+  check_login
+  status=$?
+  if [[ $status -eq 1 ]]; then
+    echo "Quantum Inspire login did not complete. Nothing was run." >&2
+    exit 1
+  fi
+  if [[ $status -eq 2 ]]; then
+    echo "Could not verify the Quantum Inspire login after signing in (see above)." >&2
+    exit 1
+  fi
+fi
+
+exec "$QI_PY" "./lib/$SCRIPT" "$@"

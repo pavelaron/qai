@@ -1,5 +1,6 @@
 # Virtual environments
 .venv/
+.venv-qi/
 venv/
 env/
 

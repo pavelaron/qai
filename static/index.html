@@ -1045,7 +1045,7 @@
         modelName.textContent = backend ? `${modelLabel} · ${backend}` : modelLabel;
         const tagline = document.getElementById("tagline");
         if (tagline && backend) {
-          tagline.textContent = data.use_ibm
+          tagline.textContent = (data.use_ibm || data.use_qi)
             ? `Local LLM with SWAP-test ranking on ${backend}`
             : "Local LLM with SWAP-test ranking on Aer";
         }

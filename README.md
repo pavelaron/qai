@@ -115,16 +115,51 @@ SWAP test complete: job_id=<job-id> circuits=10 top=0.979, 0.812, 0.104, 0.000
 
 Follow-ups log `reusing ranking from the first question` and `no new IBM job`.
 
+## Quantum Inspire hardware (optional)
+
+`--qi` runs the same batched SWAP tests on [Quantum Inspire](https://www.quantum-inspire.com/) (QuTech, Delft) instead of the simulator. `--ibm` and `--qi` cannot be combined. The default is 512 shots, and `--shots` overrides it.
+
+Quantum Inspire has no static API key. Its SDK reads the login saved by the `qi` command line tool in `~/.quantuminspire/config.json`. `QISKIT_QI_TOKEN` is not read; a token in `.env` would have no effect. The only Quantum Inspire setting in `.env` is the optional `QISKIT_QI_BACKEND`. `QISKIT_IBM_*` is ignored with `--qi`.
+
+### Separate environment
+
+`qiskit-quantuminspire` requires `qiskit<2.4`, which conflicts with the pinned `qiskit==2.6.2` in the main `.venv`. `--qi` therefore runs from a second environment, `.venv-qi` (qiskit 2.3.1), which also contains `quantuminspire` for the `qi` command. Create it once from the project root:
+
+```bash
+python3.12 -m venv .venv-qi && grep -v -E '^(qiskit==|qiskit-ibm-runtime)' requirements.txt | .venv-qi/bin/pip install -r /dev/stdin 'qiskit-quantuminspire==0.18.6' quantuminspire qiskit-ibm-runtime==0.51.0
+```
+
+`.venv-qi/` is gitignored. The main `.venv` is unchanged and is still used for the simulator and `--ibm`.
+
+### Running
+
+Just use the launch scripts; with `--qi` they switch to `.venv-qi` automatically:
+
+```bash
+./main --qi "What is quantum entanglement?"
+./main --qi --qi-backend Tuna-17 --shots 256 "What is quantum entanglement?"
+./main --qi --qi-backend "QX emulator" "What is quantum entanglement?"   # no hardware queue
+./chat_server --qi
+```
+
+If you are not logged in to Quantum Inspire, the script starts `qi login` for you: a browser page opens, you approve the sign-in (confirming the code shown in the terminal), and the run continues. If the login fails or is cancelled, the script stops with a message and runs nothing. You can also log in by hand with `.venv-qi/bin/qi login`. The login check is skipped for `--help` and when `--ibm` and `--qi` are combined, so the program can print its own help or error. If `.venv-qi` is missing, the script prints the command above.
+
+The login check (`lib/qi_login_check.py`) reads the saved login without creating it. If the access token is still valid it continues; if it has expired it lets the SDK refresh it with the saved refresh token. Only when there is no login, or the refresh is rejected, does it start `qi login`. If the refresh fails for another reason, such as no network, it stops instead of starting a login.
+
+Quantum Inspire accepts at most 5 circuits per batch job (and at most 5 batch jobs queued at once), so the circuits are split into chunks of that size. The chunks are submitted before waiting, and the results are merged back in the original order. The limits are read from the backend; if they are not available, chunks of 5 are used and halved if the backend rejects them. The terminal prints progress such as `Submitting job 1/2 (5 circuits)...`. An optional `HF_TOKEN` in `.env` is used for Hugging Face downloads; without it, the harmless unauthenticated-request warning is hidden.
+
+Without `--qi-backend` or `QISKIT_QI_BACKEND`, the program picks a Tuna chip with at least 9 qubits, preferring an idle one and the smallest first (Tuna-9, then Tuna-17). Emulators are never picked automatically, even though QI marks the Ry emulator as hardware; name one explicitly with `--qi-backend`. The SWAP test uses 9 qubits (1 ancilla + 4 + 4), so Tuna-5 is too small.
+
 ## Configuration
 
-These values are set in `main.py`, except for the question, `--docs`, `--rank-every`, and the optional IBM flags:
+These values are set in `main.py`, except for the question, `--docs`, `--rank-every`, and the optional IBM and Quantum Inspire flags:
 
 - Ollama endpoint: `http://localhost:11434/api/generate`
 - Model: `llama3.2`
 - Ollama timeout: 120 seconds
 - Embedding model: `all-MiniLM-L6-v2`
 - Default passage count: 8 on-topic passages, plus 2 fixed off-topic contrast passages (pasta and photosynthesis) so the ranking has clear negatives
-- SWAP-test shots: 2048 on the simulator, 512 on IBM, overridable with `--shots`
+- SWAP-test shots: 2048 on the simulator, 512 on IBM and on Quantum Inspire, overridable with `--shots`
 
 Optional IBM credentials come from `.env` in the project root (`QISKIT_IBM_TOKEN`, and optionally `QISKIT_IBM_INSTANCE` and `QISKIT_IBM_CHANNEL`). See `.env.example`. A previously saved IBM account is used when `.env` has no token.
 
