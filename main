@@ -53,7 +53,7 @@ fi
 
 if [[ $status -ne 0 ]]; then
   echo "Logging in to Quantum Inspire: approve the sign-in in the browser window that opens." >&2
-  "$QI_CLI" login
+  "$QI_CLI" login --force
   login_status=$?
   if [[ $login_status -ne 0 ]]; then
     echo "Quantum Inspire login failed or was cancelled (exit code $login_status). Nothing was run." >&2
