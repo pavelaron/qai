@@ -1059,6 +1059,75 @@
       }
     }
 
+    const baseDocTitle = document.title;
+    let unreadAnswers = 0;
+
+    function pageInBackground() {
+      return document.hidden || !document.hasFocus();
+    }
+
+    function clearUnread() {
+      if (!unreadAnswers) return;
+      unreadAnswers = 0;
+      document.title = baseDocTitle;
+    }
+
+    let notificationPermissionRequested = false;
+
+    function requestNotifyPermission() {
+      try {
+        if (notificationPermissionRequested) return;
+        if (!("Notification" in window) || Notification.permission !== "default") return;
+        notificationPermissionRequested = true;
+        let settled = false;
+        const done = () => {
+          if (settled) return;
+          settled = true;
+          notificationPermissionRequested = false;
+        };
+        const result = Notification.requestPermission(done);
+        if (result && typeof result.then === "function") result.then(done, done);
+      } catch (err) {
+        notificationPermissionRequested = false;
+      }
+    }
+
+    function onComposerClick() {
+      if (!("Notification" in window) || Notification.permission !== "default") {
+        input.removeEventListener("click", onComposerClick);
+        return;
+      }
+      requestNotifyPermission();
+    }
+
+    input.addEventListener("click", onComposerClick);
+    requestNotifyPermission();
+    sendBtn.addEventListener("click", requestNotifyPermission);
+
+    function notifyAnswerReady(session, text) {
+      if (!pageInBackground()) return;
+      unreadAnswers += 1;
+      document.title = "(" + unreadAnswers + ") " + baseDocTitle;
+      try {
+        if (!("Notification" in window) || Notification.permission !== "granted") return;
+        let body = String(text || "").replace(/\s+/g, " ").trim();
+        if (body.length > 120) body = body.slice(0, 117).trimEnd() + "…";
+        const title = session.title ? "qai — Answer ready: " + session.title : "qai — Answer ready";
+        const note = new Notification(title, { body, tag: "qai-" + session.id });
+        note.onclick = () => {
+          window.focus();
+          if (sessions.some((item) => item.id === session.id)) switchTo(session.id);
+          clearUnread();
+          note.close();
+        };
+      } catch (err) {}
+    }
+
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) clearUnread();
+    });
+    window.addEventListener("focus", clearUnread);
+
     async function sendMessage(text) {
       const session = activeSession();
       if (!session || session.busy) return;
@@ -1150,6 +1219,7 @@
         if (!assistant.content) {
           throw new Error("The model returned an empty reply.");
         }
+        notifyAnswerReady(session, assistant.content);
       } catch (err) {
         if (err && err.name === "AbortError") {
           if (!assistant.content) assistant.content = "(stopped)";
@@ -1193,6 +1263,7 @@
       session.draft = "";
       resizeInput();
       sendBtn.disabled = true;
+      requestNotifyPermission();
       sendMessage(text);
     });
 
@@ -1207,6 +1278,7 @@
     input.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.shiftKey) {
         event.preventDefault();
+        requestNotifyPermission();
         form.requestSubmit();
       }
     });
